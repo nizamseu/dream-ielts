@@ -1,0 +1,23 @@
+{
+  "name": "dream-ielts",
+  "private": true,
+  "scripts": {
+    "dev": "turbo run dev",
+    "dev:api": "turbo run dev --filter=@dream-ielts/api",
+    "dev:admin": "turbo run dev --filter=@dream-ielts/admin",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "db:generate": "turbo run db:generate --filter=@dream-ielts/api",
+    "db:push": "turbo run db:push --filter=@dream-ielts/api",
+    "db:seed": "turbo run db:seed --filter=@dream-ielts/api",
+    "clean": "turbo run clean"
+  },
+  "devDependencies": {
+    "turbo": "^2.4.0",
+    "typescript": "^5.7.0"
+  },
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,399 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ══════════════════════════════════════════════
+// BETTER AUTH TABLES
+// ══════════════════════════════════════════════
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  emailVerified Boolean   @default(false)
+  name          String
+  image         String?
+  phone         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  status      UserStatus @default(ACTIVE)
+  lastLoginAt DateTime?
+
+  // Platform-wide dynamic role assignment
+  globalRoleId  String?
+  globalRole    Role?     @relation("GlobalUserRoles", fields: [globalRoleId], references: [id])
+
+  // Relations
+  sessions    Session[]
+  accounts    Account[]
+  memberships Membership[]
+  subscription Subscription? @relation("IndividualSubscription")
+  payments    Payment[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  expiresAt DateTime
+  token     String   @unique
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Account {
+  id                    String    @id @default(cuid())
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Verification {
+  id         String   @id @default(cuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@map("verifications")
+}
+
+// ══════════════════════════════════════════════
+// ROLES & PERMISSIONS
+// ══════════════════════════════════════════════
+
+model Role {
+  id             String        @id @default(cuid())
+  name           String        
+  description    String?
+  isSystem       Boolean       @default(false)
+  permissions    String[]      // Array of permission identifiers
+  organizationId String?       // If null, it is an organization-independent template or a platform role
+
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  memberships    Membership[]  @relation("OrgMemberRoles")
+  users          User[]        @relation("GlobalUserRoles")
+
+  @@unique([name, organizationId])
+  @@map("roles")
+}
+
+// ══════════════════════════════════════════════
+// ORGANIZATIONS (MULTI-TENANT)
+// ══════════════════════════════════════════════
+
+model Organization {
+  id     String  @id @default(cuid())
+  name   String
+  slug   String  @unique
+  logo   String?
+  domain String? @unique
+  email  String
+  phone  String?
+  address String?
+
+  status    OrgStatus @default(ACTIVE)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  memberships  Membership[]
+  subscription Subscription? @relation("OrgSubscription")
+  payments     Payment[]
+  invitations  Invitation[]
+  roles        Role[]
+
+  @@map("organizations")
+}
+
+model Membership {
+  id             String       @id @default(cuid())
+  userId         String
+  organizationId String
+  roleId         String
+  status         MemberStatus @default(ACTIVE)
+  joinedAt       DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  role         Role         @relation("OrgMemberRoles", fields: [roleId], references: [id])
+
+  @@unique([userId, organizationId])
+  @@index([organizationId, roleId])
+  @@index([userId])
+  @@map("memberships")
+}
+
+model Invitation {
+  id             String       @id @default(cuid())
+  email          String
+  organizationId String
+  roleId         String
+  token          String       @unique @default(cuid())
+  status         InviteStatus @default(PENDING)
+  expiresAt      DateTime
+  createdAt      DateTime     @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([email, organizationId])
+  @@index([token])
+  @@map("invitations")
+}
+
+// ══════════════════════════════════════════════
+// UNIFIED SUBSCRIPTION SYSTEM
+// ══════════════════════════════════════════════
+
+model Plan {
+  id   String @id @default(cuid())
+  name String
+  slug String @unique
+  type PlanType
+  tier PlanTier
+
+  maxStudents  Int @default(0)
+  maxTeachers  Int @default(0)
+  maxMockTests Int @default(0)
+  aiCredits    Int @default(0)
+
+  priceMonthly Decimal @db.Decimal(10, 2)
+  priceYearly  Decimal @db.Decimal(10, 2)
+  currency     String  @default("BDT")
+  features     Json    @default("[]")
+  isActive     Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  subscriptions Subscription[]
+
+  @@map("plans")
+}
+
+model Subscription {
+  id        String    @id @default(cuid())
+  ownerType OwnerType
+
+  organizationId String? @unique
+  userId         String? @unique
+
+  planId String
+  plan   Plan   @relation(fields: [planId], references: [id])
+
+  maxStudents  Int @default(0)
+  maxTeachers  Int @default(0)
+  maxMockTests Int @default(0)
+  aiCredits    Int @default(0)
+
+  studentsUsed  Int @default(0)
+  teachersUsed  Int @default(0)
+  mockTestsUsed Int @default(0)
+  aiCreditsUsed Int @default(0)
+
+  billingInterval    BillingInterval
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+
+  status      SubStatus @default(ACTIVE)
+  cancelledAt DateTime?
+
+  paymentProvider String?
+  externalSubId   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  organization Organization? @relation("OrgSubscription", fields: [organizationId], references: [id])
+  user         User?         @relation("IndividualSubscription", fields: [userId], references: [id])
+  addOns       AddOn[]
+  payments     Payment[]
+  usageLogs    UsageLog[]
+
+  @@index([status])
+  @@index([currentPeriodEnd])
+  @@map("subscriptions")
+}
+
+model AddOn {
+  id             String   @id @default(cuid())
+  subscriptionId String
+  type           AddOnType
+  quantity       Int
+  price          Decimal  @db.Decimal(10, 2)
+  currency       String   @default("BDT")
+  purchasedAt    DateTime @default(now())
+  expiresAt      DateTime?
+  consumed       Int      @default(0)
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id])
+
+  @@index([subscriptionId, type])
+  @@map("add_ons")
+}
+
+model UsageLog {
+  id             String      @id @default(cuid())
+  subscriptionId String
+  action         UsageAction
+  credits        Int
+  metadata       Json?
+  createdAt      DateTime    @default(now())
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id])
+
+  @@index([subscriptionId, createdAt])
+  @@index([action, createdAt])
+  @@map("usage_logs")
+}
+
+// ══════════════════════════════════════════════
+// PAYMENTS
+// ══════════════════════════════════════════════
+
+model Payment {
+  id             String  @id @default(cuid())
+  userId         String?
+  organizationId String?
+  subscriptionId String?
+
+  amount   Decimal @db.Decimal(10, 2)
+  currency String  @default("BDT")
+
+  provider   String
+  externalId String?
+
+  status PaymentStatus @default(PENDING)
+  type   PaymentType
+
+  metadata      Json?
+  failureReason String?
+  paidAt        DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  user         User?         @relation(fields: [userId], references: [id])
+  organization Organization? @relation(fields: [organizationId], references: [id])
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id])
+
+  @@index([userId])
+  @@index([organizationId])
+  @@index([subscriptionId])
+  @@index([status, createdAt])
+  @@index([externalId])
+  @@map("payments")
+}
+
+// ══════════════════════════════════════════════
+// ENUMS
+// ══════════════════════════════════════════════
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum OrgStatus {
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum MemberStatus {
+  ACTIVE
+  SUSPENDED
+  REMOVED
+}
+
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REVOKED
+}
+
+enum OwnerType {
+  ORGANIZATION
+  INDIVIDUAL
+}
+
+enum PlanType {
+  B2B
+  B2C
+}
+
+enum PlanTier {
+  FREE
+  BASIC
+  PRO
+  ENTERPRISE
+}
+
+enum BillingInterval {
+  MONTHLY
+  YEARLY
+}
+
+enum SubStatus {
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  EXPIRED
+  TRIAL
+}
+
+enum AddOnType {
+  AI_CREDITS
+  EXTRA_STUDENTS
+  EXTRA_MOCK_TESTS
+}
+
+enum UsageAction {
+  MOCK_TEST
+  AI_WRITING_EVAL
+  AI_SPEAKING_EVAL
+  STUDENT_ADDED
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+enum PaymentType {
+  SUBSCRIPTION
+  ADDON
+  REFUND
+}
